@@ -222,12 +222,6 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 
-function addRecent(ev) {
-  const list = store.get('overlap:recent', []).filter((x) => x.id !== ev.id);
-  list.unshift({ id: ev.id, name: ev.name, at: Date.now() });
-  store.set('overlap:recent', list.slice(0, 6));
-}
-
 /* ═══════════════════════════ home / create ═══════════════════════════ */
 const H = {
   mode: 'dates',
@@ -272,13 +266,6 @@ function heroArt() {
   </div>`;
 }
 
-function recentHTML() {
-  const list = store.get('overlap:recent', []);
-  if (!list.length) return '';
-  return `<div class="recent"><h3>Your recent events</h3><ul>${list.map((r) => `
-    <li><a href="#/e/${esc(r.id)}"><span class="r-name">${esc(r.name)}</span><span class="r-date">${new Date(r.at).toLocaleDateString([], { day: 'numeric', month: 'short' })}</span>${I.chevR}</a></li>`).join('')}</ul></div>`;
-}
-
 async function renderHome() {
   const be = await backendReady;
   document.title = `${APP_NAME} — find a time that works for everyone`;
@@ -290,7 +277,6 @@ async function renderHome() {
       <p class="lede">Pick some dates, share one link, and watch everyone's free time overlap as they fill it in. No sign-ups, no accounts, works great on phones.</p>
       <a class="import-link" href="#/import"><span class="w2m-dot"></span>Already have a when2meet? <b>Import it</b> ${I.arrow}</a>
       ${heroArt()}
-      ${recentHTML()}
     </section>
 
     <form class="card create" id="create" novalidate>
@@ -355,7 +341,6 @@ async function renderHome() {
     btn.innerHTML = 'Creating…';
     try {
       await be.createEvent(ev);
-      addRecent(ev);
       H.dates.clear();
       location.hash = '#/e/' + ev.id;
     } catch (ex) {
@@ -538,7 +523,6 @@ async function renderEvent(id) {
       <a class="btn primary" href="#/">Create a new event</a></main>`;
     return;
   }
-  addRecent(ev);
   document.title = `${ev.name} · ${APP_NAME}`;
 
   const rows = Math.round((ev.end_min - ev.start_min) / ev.slot_min);
@@ -1430,7 +1414,6 @@ function renderImportPreview(body, be) {
     try {
       btn.textContent = 'Creating event…';
       await be.createEvent(finalEv);
-      addRecent(finalEv);
       const failed = [];
       for (let i = 0; i < people.length; i++) {
         btn.textContent = `Adding people… ${i + 1}/${people.length}`;

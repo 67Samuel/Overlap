@@ -202,19 +202,6 @@ p { margin: 0; }
 }
 .ha-tag svg { color: #FACC15; }
 
-.recent { margin-top: 18px; }
-.recent h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
-.recent ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 420px; }
-.recent a {
-  display: flex; align-items: center; gap: 10px; padding: 11px 12px 11px 14px; border-radius: 12px;
-  text-decoration: none; background: color-mix(in srgb, var(--surface) 70%, transparent); border: 1px solid var(--line);
-  transition: border-color .15s, transform .12s;
-}
-.recent a:hover { border-color: var(--line-2); transform: translateX(2px); }
-.r-name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.r-date { font-size: 12.5px; color: var(--muted); }
-.recent a svg { color: var(--muted); }
-
 .create { display: flex; flex-direction: column; gap: 18px; padding: 24px; }
 .create-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .create-h h2 { font: 700 22px/1.1 var(--display); letter-spacing: -.02em; }
