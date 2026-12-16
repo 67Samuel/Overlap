@@ -1,0 +1,72 @@
+rules_version = '2';
+
+// Overlap — Firestore security rules
+// Paste this whole file into Firebase console → Firestore Database → Rules → Publish.
+//
+// Model
+//   events/{eventId}                      public read, create-only (never edited/deleted by clients)
+//   events/{eventId}/participants/{pid}   public read; write only with a valid "lock" in the same batch
+//   events/{eventId}/locks/{pid}          NEVER readable; holds a hash of the participant's password
+//
+// How the password check works without a server:
+//   To write a participant row, the client must also write that participant's lock doc in the
+//   same batch with t = serverTimestamp(). A lock can be created once, and afterwards only
+//   re-written with the identical hash. So only someone who knows the password (and can
+//   therefore recompute the hash) can touch that participant's row.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isTs(v) { return v == request.time; }
+
+    function validEvent(d) {
+      return d.keys().hasOnly(['name', 'mode', 'days', 'start_min', 'end_min', 'slot_min', 'timezone', 'createdAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 120
+        && d.mode in ['dates', 'weekdays']
+        && d.days is list && d.days.size() > 0 && d.days.size() <= 62
+        && d.start_min is int && d.start_min >= 0 && d.start_min < 1440
+        && d.end_min is int && d.end_min > d.start_min && d.end_min <= 1440
+        && d.slot_min in [15, 30, 60]
+        && d.timezone is string && d.timezone.size() <= 64
+        && isTs(d.createdAt);
+    }
+
+    function validParticipant(d) {
+      return d.keys().hasOnly(['name', 'slots', 'createdAt', 'updatedAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.slots is list && d.slots.size() <= 6000
+        && isTs(d.updatedAt);
+    }
+
+    match /events/{eventId} {
+      allow get: if true;            // anyone with the link can open an event...
+      allow list: if false;          // ...but nobody can browse/enumerate all events
+      allow create: if eventId.matches('^[A-Za-z0-9]{6,16}$') && validEvent(request.resource.data);
+      allow update, delete: if false;
+
+      match /locks/{pid} {
+        allow read: if false;
+        allow create: if exists(/databases/$(database)/documents/events/$(eventId))
+          && request.resource.data.keys().hasOnly(['hash', 't'])
+          && request.resource.data.hash is string && request.resource.data.hash.size() == 64
+          && isTs(request.resource.data.t);
+        allow update: if request.resource.data.keys().hasOnly(['hash', 't'])
+          && request.resource.data.hash == resource.data.hash
+          && isTs(request.resource.data.t);
+        allow delete: if false;
+      }
+
+      match /participants/{pid} {
+        allow get, list: if true;
+        allow create: if validParticipant(request.resource.data)
+          && isTs(request.resource.data.createdAt)
+          && getAfter(/databases/$(database)/documents/events/$(eventId)/locks/$(pid)).data.t == request.time;
+        allow update: if validParticipant(request.resource.data)
+          && request.resource.data.name == resource.data.name
+          && request.resource.data.createdAt == resource.data.createdAt
+          && getAfter(/databases/$(database)/documents/events/$(eventId)/locks/$(pid)).data.t == request.time;
+        allow delete: if false;
+      }
+    }
+  }
+}
