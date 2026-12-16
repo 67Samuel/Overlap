@@ -1,4 +1,5 @@
 import { CONFIG } from './config.js';
+import { parseAvailability, rulesToSlots, describeDays, EXAMPLES } from './smartfill.js';
 
 /* ═══════════════════════════ helpers ═══════════════════════════ */
 const APP_NAME = CONFIG.APP_NAME || 'Overlap';
@@ -50,7 +51,7 @@ function hue(name) {
   for (const ch of name.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return h;
 }
-const initials = (name) => name.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+const initials = (name) => (name.trim().split(/\s+/).filter((w) => /^[\p{L}\p{N}]/u.test(w)).map((w) => [...w][0]).slice(0, 2).join('') || name.trim()[0] || '?').toUpperCase();
 
 function toast(msg, ms = 2600) {
   const t = $('#toast');
@@ -210,7 +211,9 @@ async function route() {
   $('#sheet').hidden = true;
   const m = location.hash.match(/^#\/e\/([A-Za-z0-9]+)/);
   try {
-    if (m) await renderEvent(m[1]); else await renderHome();
+    if (m) await renderEvent(m[1]);
+    else if (location.hash.startsWith('#/import')) await renderImport();
+    else await renderHome();
   } catch (e) {
     console.error(e);
     app.innerHTML = `${topbar(null)}<main class="center-msg"><h1>Something went wrong</h1><p class="muted">${esc(e.message || e)}</p><a class="btn" href="#/">Back home</a></main>`;
@@ -285,6 +288,7 @@ async function renderHome() {
       <p class="eyebrow">Group scheduling without the email chain</p>
       <h1>Find the time that <span class="hl">works for everyone.</span></h1>
       <p class="lede">Pick some dates, share one link, and watch everyone's free time overlap as they fill it in. No sign-ups, no accounts, works great on phones.</p>
+      <a class="import-link" href="#/import"><span class="w2m-dot"></span>Already have a when2meet? <b>Import it</b> ${I.arrow}</a>
       ${heroArt()}
       ${recentHTML()}
     </section>
@@ -542,6 +546,7 @@ async function renderEvent(id) {
     id, ev, be, rows, cols: ev.days.length, total: rows * ev.days.length,
     parts: [], me: null, mine: new Set(), excluded: new Set(),
     hover: null, pinned: null, tab: 'mine', save: 'idle', paint: true, G: null,
+    qf: { open: false, text: '', rules: [], unknown: [], mode: 'add' }, undo: null,
   };
 
   const saved = store.get('overlap:me:' + id, null);
@@ -691,10 +696,13 @@ function renderMine() {
     </div>
     <div class="toolbar">
       ${isTouch ? `<div class="seg small" id="touch-mode"><button type="button" data-m="paint" class="${E.paint ? 'on' : ''}">✎ Paint</button><button type="button" data-m="scroll" class="${E.paint ? '' : 'on'}">↕ Scroll</button></div>` : '<span class="legend-mine"><i></i> Free</span>'}
+      <button type="button" class="btn sm qf-btn${E.qf.open ? ' on' : ''}" id="qf-toggle"><span aria-hidden="true">✨</span> Quick fill</button>
       <span class="spacer"></span>
+      <button type="button" class="btn ghost sm" id="undo"${E.undo ? '' : ' hidden'}>Undo</button>
       <button type="button" class="btn ghost sm" id="clear">Clear</button>
       <button type="button" class="btn ghost sm" id="signout">Not ${esc(E.me.name)}?</button>
     </div>
+    <div id="qf"></div>
     <div id="mine-grid">${gridHTML('edit')}</div>`;
 
   const grid = $('#mine-grid .grid');
@@ -704,9 +712,22 @@ function renderMine() {
 
   $('#clear').addEventListener('click', () => {
     if (!E.mine.size) return;
+    setUndo(E.mine);
     E.mine = new Set();
     paintMine(grid); queueSave(); updateGroup();
   });
+  $('#undo').addEventListener('click', () => {
+    if (!E.undo) return;
+    E.mine = E.undo;
+    setUndo(null);
+    paintMine(grid); queueSave(); updateGroup();
+  });
+  $('#qf-toggle').addEventListener('click', () => {
+    E.qf.open = !E.qf.open;
+    renderQF();
+    if (E.qf.open) $('#qf-text')?.focus({ preventScroll: true });
+  });
+  renderQF();
   $('#signout').addEventListener('click', () => {
     if (E.save === 'pending') doSave();
     store.del('overlap:me:' + E.id);
@@ -722,6 +743,178 @@ function renderMine() {
 
 function paintMine(grid) {
   for (const el of grid.querySelectorAll('.cell')) el.classList.toggle('on', E.mine.has(+el.dataset.i));
+  if (E.qf && E.qf.open) updateQFPreview();
+}
+
+function setUndo(prev) {
+  E.undo = prev ? new Set(prev) : null;
+  const b = $('#undo');
+  if (b) b.hidden = !E.undo;
+}
+
+/* ─────────── quick fill ─────────── */
+function qfCtx() {
+  return {
+    cols: E.ev.days.map((v) => (E.ev.mode === 'weekdays' ? { wd: v, date: null } : { wd: (parseYmd(v).getDay() + 6) % 7, date: v })),
+    rows: E.rows, start_min: E.ev.start_min, slot_min: E.ev.slot_min,
+  };
+}
+function qfResult() {
+  const { add, remove } = rulesToSlots(E.qf.rules, qfCtx());
+  const next = E.qf.mode === 'replace' ? new Set() : new Set(E.mine);
+  add.forEach((i) => next.add(i));
+  remove.forEach((i) => next.delete(i));
+  return { next, add, remove };
+}
+const hrs = (n) => { const h = (n * E.ev.slot_min) / 60; return `${Math.round(h * 10) / 10} h`; };
+
+function renderQF() {
+  const host = $('#qf');
+  if (!host) return;
+  $('#qf-toggle')?.classList.toggle('on', E.qf.open);
+  if (!E.qf.open) { host.innerHTML = ''; clearQFPreview(); return; }
+  host.innerHTML = `
+    <div class="qf">
+      <div class="qf-in">
+        <span class="qf-spark" aria-hidden="true">✨</span>
+        <input id="qf-text" value="${esc(E.qf.text)}" autocomplete="off" spellcheck="false" enterkeyhint="done"
+          placeholder="When are you free? e.g. weekdays after 6pm, Sunday 2–5pm" aria-label="Describe when you're free">
+        <button type="button" class="icon-btn" id="qf-close" aria-label="Close quick fill">${I.x}</button>
+      </div>
+      <div class="qf-ex${E.qf.text ? ' hide' : ''}" id="qf-ex"><span>Try</span>${EXAMPLES.map((x) => `<button type="button" class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div id="qf-rules"></div>
+      <div class="qf-foot">
+        <div class="seg small" id="qf-mode">
+          <button type="button" data-m="add" class="${E.qf.mode === 'add' ? 'on' : ''}">Add to my times</button>
+          <button type="button" data-m="replace" class="${E.qf.mode === 'replace' ? 'on' : ''}">Replace them</button>
+        </div>
+        <span class="qf-count" id="qf-count"></span>
+        <button type="button" class="btn primary sm" id="qf-apply">Apply</button>
+      </div>
+    </div>`;
+
+  const input = $('#qf-text');
+  let t = 0;
+  const parse = () => {
+    E.qf.text = input.value;
+    const r = parseAvailability(E.qf.text);
+    E.qf.rules = r.rules;
+    E.qf.unknown = r.unknown;
+    E.qf.fixes = r.fixes;
+    $('#qf-ex').classList.toggle('hide', !!E.qf.text);
+    renderQFRules();
+  };
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(parse, 120); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); parse(); applyQF(); } });
+  $$('#qf-ex [data-ex]').forEach((b) => b.addEventListener('click', () => { input.value = b.dataset.ex; parse(); }));
+  $('#qf-close').addEventListener('click', () => { E.qf.open = false; renderQF(); });
+  $$('#qf-mode button').forEach((b) => b.addEventListener('click', () => {
+    E.qf.mode = b.dataset.m;
+    $$('#qf-mode button').forEach((x) => x.classList.toggle('on', x === b));
+    updateQFPreview();
+  }));
+  $('#qf-apply').addEventListener('click', applyQF);
+  renderQFRules();
+}
+
+function timeOpts(sel, isEnd) {
+  const vals = new Set();
+  for (let m = isEnd ? 30 : 0; m <= (isEnd ? 1440 : 1410); m += 30) vals.add(m);
+  vals.add(sel);
+  return [...vals].sort((a, b) => a - b)
+    .map((m) => `<option value="${m}"${m === sel ? ' selected' : ''}>${m === 1440 ? 'Midnight' : fmtTime(m)}</option>`).join('');
+}
+
+function renderQFRules() {
+  const host = $('#qf-rules');
+  if (!host) return;
+  const R = E.qf.rules;
+  host.innerHTML = `
+    ${R.length ? `<div class="qf-list">${R.map((r, i) => `
+      <div class="qf-rule${r.busy ? ' busy' : ''}" data-i="${i}">
+        <button type="button" class="qf-kind" data-act="kind" title="Switch between free and busy">${r.busy ? 'Busy' : 'Free'}</button>
+        <div class="qf-days">${r.dates
+          ? `<span class="qf-date">${esc(describeDays(r))}</span>`
+          : WD.map((w, d) => `<button type="button" class="qf-d${!r.days || r.days.includes(d) ? ' on' : ''}" data-act="day" data-d="${d}" aria-label="${WD_LONG[d]}" aria-pressed="${!r.days || r.days.includes(d)}">${w.slice(0, 2)}</button>`).join('')}</div>
+        <div class="qf-time">
+          <select data-act="start" aria-label="From">${timeOpts(r.start, false)}</select><span>–</span><select data-act="end" aria-label="Until">${timeOpts(r.end, true)}</select>
+        </div>
+        <button type="button" class="icon-btn qf-x" data-act="del" aria-label="Remove rule">${I.x}</button>
+      </div>`).join('')}</div>` : ''}
+    <div class="qf-actions">
+      <button type="button" class="chip" id="qf-add">+ Add a rule</button>
+      ${(E.qf.fixes || []).length ? `<span class="qf-unk">Read ${E.qf.fixes.slice(0, 3).map(([a, b]) => `“${esc(a)}” as <b>${esc(b)}</b>`).join(', ')}</span>` : ''}
+      ${E.qf.unknown.length ? `<span class="qf-unk">Didn't understand ${E.qf.unknown.slice(0, 4).map((w) => `“${esc(w)}”`).join(', ')}</span>` : ''}
+    </div>`;
+
+  $('#qf-add').addEventListener('click', () => {
+    const s0 = Math.floor(E.ev.start_min / 30) * 30;
+    E.qf.rules.push({ days: [0, 1, 2, 3, 4], dates: null, start: s0, end: Math.min(1440, s0 + 120), busy: false });
+    renderQFRules();
+  });
+  $$('.qf-rule', host).forEach((row) => {
+    const r = E.qf.rules[+row.dataset.i];
+    row.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b || b.tagName === 'SELECT') return;
+      if (b.dataset.act === 'kind') r.busy = !r.busy;
+      if (b.dataset.act === 'del') E.qf.rules.splice(+row.dataset.i, 1);
+      if (b.dataset.act === 'day') {
+        const d = +b.dataset.d;
+        const set = new Set(r.days || [0, 1, 2, 3, 4, 5, 6]);
+        set.has(d) ? set.delete(d) : set.add(d);
+        r.days = [...set].sort((a, c) => a - c);
+      }
+      renderQFRules();
+    });
+    $$('select', row).forEach((sel) => sel.addEventListener('change', () => {
+      r[sel.dataset.act] = +sel.value;
+      if (r.end <= r.start) { if (sel.dataset.act === 'start') r.end = Math.min(1440, r.start + 60); else r.start = Math.max(0, r.end - 60); }
+      renderQFRules();
+    }));
+  });
+  updateQFPreview();
+}
+
+function clearQFPreview() {
+  for (const el of $$('#mine-grid .cell.pv-add, #mine-grid .cell.pv-del')) el.classList.remove('pv-add', 'pv-del');
+}
+
+function updateQFPreview() {
+  const count = $('#qf-count');
+  const apply = $('#qf-apply');
+  if (!count) return;
+  const { next, add } = qfResult();
+  let plus = 0, minus = 0;
+  for (const el of $$('#mine-grid .cell')) {
+    const i = +el.dataset.i;
+    const on = E.mine.has(i), will = next.has(i);
+    el.classList.toggle('pv-add', !on && will);
+    el.classList.toggle('pv-del', on && !will);
+    if (!on && will) plus++;
+    if (on && !will) minus++;
+  }
+  const hasFree = E.qf.rules.some((r) => !r.busy);
+  if (!E.qf.rules.length) count.innerHTML = '';
+  else if (hasFree && !add.size) count.innerHTML = `<span class="warn">None of these times fall within this event (${fmtTime(E.ev.start_min)} – ${E.ev.end_min === 1440 ? 'midnight' : fmtTime(E.ev.end_min)})</span>`;
+  else if (!plus && !minus) count.textContent = 'Already matches your times';
+  else count.innerHTML = `${plus ? `<b class="plus">+${hrs(plus)}</b>` : ''}${minus ? ` <b class="minus">−${hrs(minus)}</b>` : ''}`;
+  apply.disabled = !plus && !minus;
+}
+
+function applyQF() {
+  if (!E.qf.rules.length) return;
+  const { next } = qfResult();
+  const added = [...next].filter((i) => !E.mine.has(i)).length;
+  if (!added && next.size === E.mine.size) return;
+  setUndo(E.mine);
+  E.mine = next;
+  E.qf.open = false;
+  renderQF();
+  paintMine($('#mine-grid .grid'));
+  queueSave();
+  updateGroup();
+  toast(added ? `Filled in ${hrs(added)} — tweak anything by dragging` : 'Updated your times');
 }
 
 function wireEditor(grid) {
@@ -753,6 +946,7 @@ function wireEditor(grid) {
     e.preventDefault();
     const i = +cell.dataset.i;
     drag = { a: i, b: i, add: !E.mine.has(i), snap: new Set(E.mine), id: e.pointerId };
+    setUndo(null);
     try { grid.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     applyRect();
   });
@@ -968,6 +1162,289 @@ function renderBest(G) {
     renderDetail();
     $(`#group-grid .cell[data-i="${E.pinned}"]`)?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
   }));
+}
+
+/* ═══════════════════════════ import from when2meet ═══════════════════════════ */
+// Normalised import format (same shape the bookmarklet produces):
+//   { n: eventName, t: [unixSeconds per slot], p: [[personName, [slotIndex, ...]], ...] }
+
+const W2M_LINK = /when2meet\.com\/\?(\d+-[A-Za-z0-9]+)/;
+
+function decodeHtmlEntities(s) {
+  const t = document.createElement('textarea');
+  t.innerHTML = s;
+  return t.value;
+}
+function unescapeJsString(s) {
+  return s.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)/g, (_, c) => {
+    if (c[0] === 'u' || c[0] === 'x') return String.fromCharCode(parseInt(c.slice(1), 16));
+    return { n: '\n', t: '\t', r: '' }[c] ?? c;
+  });
+}
+
+// Parse the raw HTML of a when2meet event page.
+function parseWhen2meetHtml(html) {
+  const times = [], names = [], ids = [], avail = [];
+  let m;
+  const reT = /TimeOfSlot\[(\d+)\]\s*=\s*(\d+)/g;
+  while ((m = reT.exec(html))) times[+m[1]] = +m[2];
+  const reN = /PeopleNames\[(\d+)\]\s*=\s*(['"])((?:\\.|(?!\2)[^\\])*)\2/g;
+  while ((m = reN.exec(html))) names[+m[1]] = decodeHtmlEntities(unescapeJsString(m[3]));
+  const reI = /PeopleIDs\[(\d+)\]\s*=\s*(\d+)/g;
+  while ((m = reI.exec(html))) ids[+m[1]] = m[2];
+  const reA = /AvailableAtSlot\[(\d+)\]\.push\(\s*(\d+)\s*\)/g;
+  while ((m = reA.exec(html))) (avail[+m[1]] ||= []).push(m[2]);
+
+  if (!times.filter(Boolean).length) {
+    throw new Error("Couldn't find any time slots in that page. Make sure it's a when2meet event page, or try the bookmark button instead.");
+  }
+  let name = '';
+  const nm = html.match(/id=["']NewEventNameDiv["'][^>]*>([\s\S]*?)<(?:br|\/div)/i);
+  if (nm) name = decodeHtmlEntities(nm[1].replace(/<[^>]+>/g, '')).trim();
+  if (!name) {
+    const tm = html.match(/<title>([\s\S]*?)<\/title>/i);
+    name = tm ? decodeHtmlEntities(tm[1]).replace(/\s*-?\s*when2meet\s*-?\s*/i, '').trim() : '';
+  }
+  const people = names.map((n, i) => [n, []]);
+  avail.forEach((list, s) => (list || []).forEach((id) => {
+    const k = ids.indexOf(id);
+    if (k >= 0 && people[k]) people[k][1].push(s);
+  }));
+  return { n: name, t: times, p: people.filter(Boolean) };
+}
+
+const b64urlDecode = (s) => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
+
+// Bookmarklet that runs on a when2meet page and opens this app's import screen with the data.
+function bookmarkletCode() {
+  const target = location.origin + location.pathname + '#/import?d=';
+  const src = `(function(){try{if(typeof TimeOfSlot==='undefined'||typeof AvailableAtSlot==='undefined'){alert('Open a when2meet event page first, then click this bookmark.');return;}`
+    + `var ids=PeopleIDs.map(String),el=document.getElementById('NewEventNameDiv');`
+    + `var d={v:1,n:el?el.innerText.split('\\n')[0].trim():document.title,t:TimeOfSlot.map(Number),p:PeopleNames.map(function(n){return[n,[]];})};`
+    + `AvailableAtSlot.forEach(function(a,s){(a||[]).forEach(function(id){var k=ids.indexOf(String(id));if(k>=0)d.p[k][1].push(s);});});`
+    + `var b=btoa(unescape(encodeURIComponent(JSON.stringify(d)))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');`
+    + `window.open(${JSON.stringify(target)}+b,'_blank');}catch(e){alert('Import failed: '+e.message);}})();`;
+  return 'javascript:' + encodeURIComponent(src);
+}
+
+// Turn when2meet data into an Overlap event + participants, in a chosen time zone.
+function buildImport(W, tz, mode) {
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const local = W.t.map((ts) => {
+    if (!ts) return null;
+    const p = Object.fromEntries(fmt.formatToParts(new Date(ts * 1000)).map((x) => [x.type, x.value]));
+    const date = `${p.year}-${p.month}-${p.day}`;
+    return { date, min: (Number(p.hour) % 24) * 60 + Number(p.minute), wd: (parseYmd(date).getDay() + 6) % 7 };
+  });
+  const sorted = [...new Set(W.t.filter(Boolean))].sort((a, b) => a - b);
+  let step = Infinity;
+  for (let i = 1; i < sorted.length; i++) step = Math.min(step, sorted[i] - sorted[i - 1]);
+  const slot = [15, 30, 60].includes(step / 60) ? step / 60 : 15;
+
+  const keyOf = (l) => (mode === 'weekdays' ? l.wd : l.date);
+  const valid = local.filter(Boolean);
+  const days = [...new Set(valid.map(keyOf))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (days.length > MAX_DAYS) throw new Error(`That event spans ${days.length} days — Overlap supports up to ${MAX_DAYS}.`);
+  const start = Math.min(...valid.map((l) => l.min));
+  const end = Math.min(1440, Math.max(...valid.map((l) => l.min)) + slot);
+  const rows = Math.round((end - start) / slot);
+
+  const indexOf = local.map((l) => {
+    if (!l) return -1;
+    const r = (l.min - start) / slot;
+    return Number.isInteger(r) && r >= 0 && r < rows ? days.indexOf(keyOf(l)) * rows + r : -1;
+  });
+
+  const seen = new Map();
+  const people = W.p.map(([rawName, idx]) => {
+    let name = String(rawName || '').trim().slice(0, 56) || 'Guest';
+    const k = name.toLowerCase();
+    const n = (seen.get(k) || 0) + 1;
+    seen.set(k, n);
+    if (n > 1) name = `${name} (${n})`;
+    const slots = [...new Set((idx || []).map((i) => indexOf[i]).filter((i) => i >= 0))].sort((a, b) => a - b);
+    return { name, slots };
+  });
+
+  return {
+    ev: { name: (W.n || 'Imported from when2meet').slice(0, 120), mode, days, start_min: start, end_min: end, slot_min: slot, timezone: tz },
+    people,
+  };
+}
+
+const IMP = { data: null, tz: VIEWER_TZ, mode: 'dates', name: '' };
+
+async function renderImport() {
+  const be = await backendReady;
+  document.title = `Import from when2meet · ${APP_NAME}`;
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  if (q.get('d')) {
+    try {
+      setImportData(JSON.parse(b64urlDecode(q.get('d'))));
+    } catch { toast('That import link looks damaged — try the bookmark again.'); }
+    history.replaceState(null, '', location.pathname + location.search + '#/import');
+  }
+  const proxy = (CONFIG.WHEN2MEET_PROXY || '').replace(/\/+$/, '');
+
+  app.innerHTML = `${topbar(be)}
+  <main class="import">
+    <a class="back" href="#/">${I.chevL} Back</a>
+    <h1>Import from when2meet</h1>
+    <p class="lede">Bring over an existing when2meet event — its dates, times and everyone's availability — into a new ${esc(APP_NAME)} event.</p>
+    <div id="imp-body"></div>
+  </main>`;
+
+  const body = $('#imp-body');
+  if (IMP.data) { renderImportPreview(body, be); return; }
+
+  body.innerHTML = `
+    <section class="card imp-step">
+      <h2>Paste the when2meet link</h2>
+      <form id="imp-link" class="imp-row" novalidate>
+        <input id="imp-url" class="text-in" inputmode="url" autocomplete="off" placeholder="https://www.when2meet.com/?12345678-AbCdE">
+        <button class="btn primary" type="submit">Import ${I.arrow}</button>
+      </form>
+      <p class="form-err" id="imp-err" role="alert"></p>
+      ${proxy ? '' : `<p class="hint">Pasting a link needs a small free helper that isn't set up yet (see the README, step 3). Meanwhile, use one of the options below — they work without any setup.</p>`}
+    </section>
+
+    <details class="card imp-step" ${proxy ? '' : 'open'}>
+      <summary><h2>Option B · One-click bookmark <span class="tag">Computer</span></h2></summary>
+      <ol class="steps-list">
+        <li>Drag this button to your browser's bookmarks bar:
+          <a class="bookmarklet" id="bm" href="#" draggable="true">↗ Send to ${esc(APP_NAME)}</a></li>
+        <li>Open your when2meet event.</li>
+        <li>Click the <b>Send to ${esc(APP_NAME)}</b> bookmark — this page opens with everything filled in.</li>
+      </ol>
+      <p class="hint">Can't drag? Right-click the button → copy link, then add a new bookmark and paste it as the URL.</p>
+    </details>
+
+    <details class="card imp-step">
+      <summary><h2>Option C · Paste the page source <span class="tag">Any device</span></h2></summary>
+      <ol class="steps-list">
+        <li>Open the when2meet event. On a computer press <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>U</kbd> to view the source. On a phone, put <code>view-source:</code> in front of the link (works in Chrome on Android).</li>
+        <li>Select all, copy, and paste it here.</li>
+      </ol>
+      <textarea id="imp-src" class="text-in area" placeholder="Paste the page source here…" spellcheck="false"></textarea>
+      <button class="btn" id="imp-src-btn" type="button">Read page source</button>
+      <p class="form-err" id="imp-src-err" role="alert"></p>
+    </details>`;
+
+  const bm = $('#bm');
+  bm.href = bookmarkletCode();
+  bm.addEventListener('click', (e) => { e.preventDefault(); toast('Drag this button to your bookmarks bar'); });
+
+  $('#imp-link').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = $('#imp-err');
+    err.textContent = '';
+    const url = $('#imp-url').value.trim();
+    const m = url.match(W2M_LINK);
+    if (!m) { err.textContent = 'That doesn\'t look like a when2meet event link (it should contain "when2meet.com/?").'; return; }
+    if (!proxy) { err.textContent = 'Link import isn\'t set up on this site yet — use Option B or C below.'; $$('details.imp-step').forEach((d) => { d.open = true; }); return; }
+    const btn = e.submitter || $('#imp-link button');
+    btn.disabled = true; btn.textContent = 'Fetching…';
+    try {
+      const r = await fetch(`${proxy}/?url=${encodeURIComponent('https://www.when2meet.com/?' + m[1])}`);
+      if (!r.ok) throw new Error(`when2meet returned an error (${r.status}). Check the link.`);
+      setImportData(parseWhen2meetHtml(await r.text()));
+      renderImportPreview(body, be);
+    } catch (ex) {
+      err.textContent = ex.message === 'Failed to fetch' ? 'Couldn\'t reach the import helper. Check WHEN2MEET_PROXY in config.js.' : ex.message;
+      btn.disabled = false; btn.innerHTML = `Import ${I.arrow}`;
+    }
+  });
+
+  $('#imp-src-btn').addEventListener('click', () => {
+    const err = $('#imp-src-err');
+    err.textContent = '';
+    try {
+      setImportData(parseWhen2meetHtml($('#imp-src').value));
+      renderImportPreview(body, be);
+      window.scrollTo(0, 0);
+    } catch (ex) { err.textContent = ex.message; }
+  });
+}
+
+function setImportData(W) {
+  if (!W || !Array.isArray(W.t) || !Array.isArray(W.p)) throw new Error('Unrecognised data');
+  // when2meet may store names HTML-escaped (e.g. "Tom &amp; Jerry") — normalise them
+  const clean = (x) => (/&[#a-z0-9]+;/i.test(x) ? decodeHtmlEntities(x) : String(x ?? ''));
+  W = { ...W, n: clean(W.n), p: W.p.map(([n, idx]) => [clean(n), idx]) };
+  IMP.data = W;
+  IMP.name = W.n || '';
+  // when2meet "days of the week" events use placeholder dates far in the past
+  const first = Math.min(...W.t.filter(Boolean));
+  IMP.mode = new Date(first * 1000).getUTCFullYear() < 2005 ? 'weekdays' : 'dates';
+}
+
+function renderImportPreview(body, be) {
+  let built;
+  try { built = buildImport({ ...IMP.data, n: IMP.name }, IMP.tz, IMP.mode); }
+  catch (ex) { body.innerHTML = `<section class="card"><p class="form-err">${esc(ex.message)}</p><button class="btn" id="imp-reset">Start over</button></section>`; $('#imp-reset').onclick = () => { IMP.data = null; route(); }; return; }
+  const { ev, people } = built;
+  const withTimes = people.filter((p) => p.slots.length).length;
+  const tzOpts = (() => { const keep = H.tz; H.tz = IMP.tz; const o = tzOptions(); H.tz = keep; return o; })();
+
+  body.innerHTML = `
+    <section class="card imp-preview">
+      <div class="imp-ok">✓ Found ${plural(IMP.data.t.filter(Boolean).length, 'time slot')} and ${people.length} ${people.length === 1 ? 'person' : 'people'}</div>
+      <label class="field"><span>Event name</span><input id="imp-name" maxlength="120" value="${esc(ev.name)}"></label>
+      <div class="field-row">
+        <div class="field"><span>Import as</span>
+          <div class="seg" id="imp-mode">
+            <button type="button" data-m="dates" class="${IMP.mode === 'dates' ? 'on' : ''}">Specific dates</button>
+            <button type="button" data-m="weekdays" class="${IMP.mode === 'weekdays' ? 'on' : ''}">Days of the week</button>
+          </div>
+        </div>
+        <label class="field"><span>Time zone</span><select id="imp-tz">${tzOpts}</select></label>
+      </div>
+      <p class="hint">Times are converted into this time zone. If the hours below look shifted, pick the time zone the when2meet event was made in.</p>
+
+      <div class="imp-summary">
+        <div><span class="eyebrow">Days</span><b>${esc(eventSummary(ev))}</b></div>
+        <div><span class="eyebrow">Times</span><b>${fmtTime(ev.start_min)} – ${ev.end_min === 1440 ? 'midnight' : fmtTime(ev.end_min)}</b></div>
+        <div><span class="eyebrow">Slots</span><b>${ev.slot_min} min</b></div>
+      </div>
+
+      <h3 class="card-t">People <span class="pill">${people.length}</span></h3>
+      ${people.length ? `<ul class="imp-people">${people.map((p) => `<li><span class="avatar xs" style="--h:${hue(p.name)}">${esc(initials(p.name))}</span>${esc(p.name)}<small>${p.slots.length ? Math.round(p.slots.length * ev.slot_min / 6) / 10 + ' h' : 'no times'}</small></li>`).join('')}</ul>` : '<p class="muted small">Nobody has responded on when2meet yet — the event will be created empty.</p>'}
+      ${people.length ? '<p class="hint">Imported people won\'t have passwords, so anyone using their name can edit their times — just like when2meet without a password.</p>' : ''}
+
+      <button class="btn primary big" id="imp-go">Create ${esc(APP_NAME)} event${withTimes ? ` with ${plural(withTimes, 'response')}` : ''} ${I.arrow}</button>
+      <p class="form-err" id="imp-go-err" role="alert"></p>
+      <button class="btn ghost sm" id="imp-reset" type="button">Start over</button>
+    </section>`;
+
+  $('#imp-name').addEventListener('input', (e) => { IMP.name = e.target.value; });
+  $$('#imp-mode button').forEach((b) => b.addEventListener('click', () => { IMP.mode = b.dataset.m; renderImportPreview(body, be); }));
+  $('#imp-tz').addEventListener('change', (e) => { IMP.tz = e.target.value; renderImportPreview(body, be); });
+  $('#imp-reset').addEventListener('click', () => { IMP.data = null; route(); });
+
+  $('#imp-go').addEventListener('click', async () => {
+    const btn = $('#imp-go');
+    const err = $('#imp-go-err');
+    err.textContent = '';
+    const finalEv = { ...ev, id: rid(10), name: (IMP.name || '').trim() || 'Imported from when2meet' };
+    btn.disabled = true;
+    try {
+      btn.textContent = 'Creating event…';
+      await be.createEvent(finalEv);
+      addRecent(finalEv);
+      const failed = [];
+      for (let i = 0; i < people.length; i++) {
+        btn.textContent = `Adding people… ${i + 1}/${people.length}`;
+        try { await be.save(finalEv.id, people[i].name, '', people[i].slots); } catch { failed.push(people[i].name); }
+      }
+      IMP.data = null;
+      location.hash = '#/e/' + finalEv.id;
+      setTimeout(() => toast(failed.length ? `Imported, but couldn't add: ${failed.join(', ')}` : 'Imported from when2meet 🎉', 3500), 400);
+    } catch (ex) {
+      err.textContent = ex.message || 'Import failed.';
+      btn.disabled = false;
+      btn.innerHTML = `Try again ${I.arrow}`;
+    }
+  });
 }
 
 route();

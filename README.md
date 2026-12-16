@@ -7,6 +7,8 @@ Pick dates → share one link → everyone paints when they're free → see the 
 - "Best times" list, tap a slot to see exactly who's free or not, hide people from the view
 - Optional per-person password (the same idea as when2meet)
 - Specific dates **or** days of the week, 15/30/60-minute slots, time zone label
+- **Quick fill:** type something like *"every Sunday 5–7pm and weekdays 6–9pm, busy Wed 7–8pm"*, or build rules with day toggles and time dropdowns. You see a preview on your grid before applying, and can undo afterwards. It runs in the browser, needs no AI service, and copes with typos.
+- **Import from when2meet:** paste a link, or use a one-click bookmark, to copy an event's dates, times and everyone's availability
 - Light and dark mode, no build step, plain HTML/CSS/JS
 
 **Cost: free, permanently.** GitHub Pages hosts the site. Firebase's free **Spark** plan stores the data; it needs no credit card and never pauses idle projects.
@@ -15,8 +17,10 @@ Pick dates → share one link → everyone paints when they're free → see the 
 index.html        page shell
 styles.css        all styling
 app.js            the app
+smartfill.js      the plain-English availability parser behind Quick fill
 config.js         ← paste your Firebase config here
 firestore.rules   ← paste into Firebase to secure the database
+worker.js         ← optional free Cloudflare Worker for "paste a when2meet link" import
 .nojekyll         tells GitHub Pages to serve files as-is
 ```
 
@@ -77,6 +81,37 @@ At this point the site runs in **Demo mode**: everything works, but events are s
 **Is it OK that the config is public?** Yes. Firebase web config values are identifiers, not secrets. Your data is protected by `firestore.rules`.
 
 **Optional hardening:** in Google Cloud Console → *APIs & Services → Credentials*, edit the "Browser key" and restrict it to the website `https://<your-username>.github.io/*`.
+
+## 3. (Optional) Import from when2meet by pasting a link (~5 min, free)
+
+The **Import from when2meet** page (linked on the home page) offers three ways in:
+
+| Method | Setup | Works on |
+|---|---|---|
+| **Paste the link** | needs the tiny helper below | everything, including phones |
+| **One-click bookmark** | none | computers |
+| **Paste page source** | none | computers, Chrome on Android |
+
+Pasting a link needs a helper because browsers don't let one website read another site's pages unless that site allows it, and when2meet doesn't. A free **Cloudflare Worker** fetches the page instead. It only fetches when2meet event pages.
+
+1. Sign up free at **dash.cloudflare.com** (no card needed).
+2. Go to **Workers & Pages → Create → Create Worker**. Name it e.g. `overlap-import`, then click **Deploy**.
+3. Click **Edit code**, delete everything, paste the contents of `worker.js`, and click **Deploy**.
+4. Copy the worker's URL (like `https://overlap-import.yourname.workers.dev`) into `config.js`:
+   ```js
+   WHEN2MEET_PROXY: 'https://overlap-import.yourname.workers.dev',
+   ```
+5. Redeploy your site (`firebase deploy --only hosting`, or commit to GitHub).
+6. Optional: in `worker.js`, put your site's address in `ALLOWED_ORIGINS` so only your site can use the helper.
+
+The free plan allows 100,000 requests a day. Each import uses one.
+
+**Notes on importing**
+- Imports create a **new** Overlap event. The when2meet event is left untouched.
+- Imported people have no password, as on when2meet without a password.
+- Times are converted into the time zone you pick on the preview screen. If the hours look shifted, choose the time zone the when2meet event was made in.
+- when2meet "days of the week" events are detected automatically. You can also switch with **Import as**.
+- If when2meet changes how its pages work, the bookmark method is the most likely to keep working.
 
 ## Free-tier limits (more than enough for a few people)
 
