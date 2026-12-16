@@ -278,10 +278,10 @@ p { margin: 0; }
   width: max-content; min-width: 100%;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.g-corner, .g-col { position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.g-corner, .g-col { position: sticky; top: 0; z-index: 3; background: var(--surface); }
 .g-corner, .g-time { position: sticky; left: 0; background: var(--surface); }
-.g-corner { z-index: 3; }
-.g-time { z-index: 1; }
+.g-corner { z-index: 4; }
+.g-time { z-index: 2; }
 .g-col {
   display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
   padding: 4px 0 8px; line-height: 1.1;
@@ -316,8 +316,10 @@ p { margin: 0; }
   .grid.group .cell { background: color-mix(in srgb, var(--heat) calc(var(--a, 0) * 92%), var(--cell)); }
 }
 .grid.group .cell.all { background: var(--heat-strong); }
-.grid.group .cell.pinned { position: relative; z-index: 1; outline: 2.5px solid var(--ink); outline-offset: -1px; border-radius: 4px; }
-@media (hover: hover) { .grid.group .cell:hover { outline: 2px solid var(--ink); outline-offset: -1px; position: relative; z-index: 1; } }
+.grid.group .cell.pinned { outline: 2.5px solid var(--ink); outline-offset: -1px; border-radius: 4px; }
+@media (hover: hover) {
+  .grid.group .cell:hover { outline: 2px solid var(--ink); outline-offset: -1px; }
+}
 .grid.group.focus .cell:not(.hl) { opacity: .18; }
 .grid.group .cell { transition: background-color .15s linear, opacity .15s; }
 
