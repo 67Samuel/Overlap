@@ -105,6 +105,14 @@ The **Import from when2meet** page (linked on the home page) uses a one-click bo
 
 Quotas reset daily. If you ever went over, requests would simply fail until the next reset. Without a billing account, nothing can ever be charged.
 
+## Automatic cleanup at 95% of storage
+
+`.github/workflows/trim-firestore.yml` runs once a day at 00:00 UTC (08:00 Singapore time). It reads Firestore's actual `data_and_index_storage_bytes` metric. Once storage reaches **95%** of the 1 GiB Spark limit, it deletes the oldest `events/{eventId}` document along with its `participants` and `locks` subcollections until usage is back below **95%**. It uses the Admin SDK from GitHub Actions, so the Firebase project can stay on the free Spark plan (no Blaze upgrade needed).
+
+Already configured for this repository: the `overlap-firestore-cleanup@overlap-32824.iam.gserviceaccount.com` service account has **Cloud Datastore Owner** (`roles/datastore.owner`), **Monitoring Viewer** (`roles/monitoring.viewer`), and **Service Usage Consumer** (`roles/serviceusage.serviceUsageConsumer`), and its JSON key is stored in the `FIREBASE_SERVICE_ACCOUNT` Actions secret. To run a check manually, open **Actions → Firestore storage cleanup → Run workflow**.
+
+The 1 GiB limit is the default; change `DEFAULT_STORAGE_LIMIT_BYTES` in `scripts/trim_firestore.py` if your plan or limit is different. GitHub disables scheduled workflows in public repositories after 60 days without repository activity — re-enable the workflow in the Actions tab if that happens.
+
 ## How the security works
 
 - **Events** can be created and opened by anyone with the link. They can't be listed, edited or deleted.
