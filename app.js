@@ -13,6 +13,7 @@ const mobileMQ = window.matchMedia('(max-width: 859px)');
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const WD_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MAX_DAYS = 62;
+const SLOT_MIN = 15;
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -70,6 +71,7 @@ const I = {
   chevR: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
   pointer: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4.3 15a1.6 1.6 0 0 1 2.5-2L9 15"/></svg>',
   star: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>',
+  grip: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
 };
 const LOGO = '<svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><circle cx="12" cy="16" r="9" fill="var(--accent)"/><circle cx="20" cy="16" r="9" fill="var(--heat)" fill-opacity=".85"/></svg>';
 
@@ -228,12 +230,12 @@ const H = {
   dates: new Set(),
   weekdays: new Set([0, 1, 2, 3, 4]),
   month: startOfMonth(new Date()),
-  start: 540, end: 1020, slot: 30, tz: VIEWER_TZ,
+  start: 540, end: 1020, tz: VIEWER_TZ,
 };
 
 function timeOptions(from, to, sel) {
   let s = '';
-  for (let m = from; m <= to; m += 30) {
+  for (let m = from; m <= to; m += SLOT_MIN) {
     const label = m === 1440 ? 'Midnight (end of day)' : m === 0 ? 'Midnight' : fmtTime(m);
     s += `<option value="${m}"${m === sel ? ' selected' : ''}>${label}</option>`;
   }
@@ -294,16 +296,11 @@ async function renderHome() {
       <div id="days-picker"></div>
 
       <div class="field-row">
-        <label class="field"><span>No earlier than</span><select id="t-start">${timeOptions(0, 1410, H.start)}</select></label>
-        <label class="field"><span>No later than</span><select id="t-end">${timeOptions(30, 1440, H.end)}</select></label>
+        <label class="field"><span>No earlier than</span><select id="t-start">${timeOptions(0, 1440 - SLOT_MIN, H.start)}</select></label>
+        <label class="field"><span>No later than</span><select id="t-end">${timeOptions(SLOT_MIN, 1440, H.end)}</select></label>
       </div>
 
-      <div class="field-row">
-        <div class="field"><span>Slot length</span>
-          <div class="seg" id="slot-seg">${[15, 30, 60].map((s) => `<button type="button" data-slot="${s}" class="${H.slot === s ? 'on' : ''}">${s === 60 ? '1 hr' : s + ' min'}</button>`).join('')}</div>
-        </div>
-        <label class="field"><span>Time zone</span><select id="tz">${tzOptions()}</select></label>
-      </div>
+      <label class="field"><span>Time zone</span><select id="tz">${tzOptions()}</select></label>
 
       <button class="btn primary big" type="submit" id="create-btn">Create event ${I.arrow}</button>
       <p class="form-err" id="form-err" role="alert"></p>
@@ -315,10 +312,6 @@ async function renderHome() {
     H.mode = b.dataset.mode;
     $$('#mode-seg button').forEach((x) => x.classList.toggle('on', x === b));
     renderPicker();
-  }));
-  $$('#slot-seg button').forEach((b) => b.addEventListener('click', () => {
-    H.slot = +b.dataset.slot;
-    $$('#slot-seg button').forEach((x) => x.classList.toggle('on', x === b));
   }));
   $('#t-start').addEventListener('change', (e) => { H.start = +e.target.value; });
   $('#t-end').addEventListener('change', (e) => { H.end = +e.target.value; });
@@ -333,9 +326,9 @@ async function renderHome() {
     if (!name) { err.textContent = 'Give your event a name.'; $('#ev-name').focus(); return; }
     if (!days.length) { err.textContent = H.mode === 'dates' ? 'Pick at least one date on the calendar.' : 'Pick at least one day of the week.'; return; }
     if (H.end <= H.start) { err.textContent = '"No later than" must be after "No earlier than".'; return; }
-    if ((H.end - H.start) % H.slot) { err.textContent = 'The time range must divide evenly into the slot length.'; return; }
+    if ((H.end - H.start) % SLOT_MIN) { err.textContent = 'The time range must use 15-minute increments.'; return; }
 
-    const ev = { id: rid(10), name, mode: H.mode, days, start_min: H.start, end_min: H.end, slot_min: H.slot, timezone: H.tz };
+    const ev = { id: rid(10), name, mode: H.mode, days, start_min: H.start, end_min: H.end, slot_min: SLOT_MIN, timezone: H.tz };
     const btn = $('#create-btn');
     btn.disabled = true;
     btn.innerHTML = 'Creating…';
@@ -803,7 +796,7 @@ function renderQF() {
 
 function timeOpts(sel, isEnd) {
   const vals = new Set();
-  for (let m = isEnd ? 30 : 0; m <= (isEnd ? 1440 : 1410); m += 30) vals.add(m);
+  for (let m = isEnd ? SLOT_MIN : 0; m <= (isEnd ? 1440 : 1440 - SLOT_MIN); m += SLOT_MIN) vals.add(m);
   vals.add(sel);
   return [...vals].sort((a, b) => a - b)
     .map((m) => `<option value="${m}"${m === sel ? ' selected' : ''}>${m === 1440 ? 'Midnight' : fmtTime(m)}</option>`).join('');
@@ -832,7 +825,7 @@ function renderQFRules() {
     </div>`;
 
   $('#qf-add').addEventListener('click', () => {
-    const s0 = Math.floor(E.ev.start_min / 30) * 30;
+    const s0 = Math.floor(E.ev.start_min / SLOT_MIN) * SLOT_MIN;
     E.qf.rules.push({ days: [0, 1, 2, 3, 4], dates: null, start: s0, end: Math.min(1440, s0 + 120), busy: false });
     renderQFRules();
   });
@@ -1152,49 +1145,10 @@ function renderBest(G) {
 // Normalised import format (same shape the bookmarklet produces):
 //   { n: eventName, t: [unixSeconds per slot], p: [[personName, [slotIndex, ...]], ...] }
 
-const W2M_LINK = /when2meet\.com\/\?(\d+-[A-Za-z0-9]+)/;
-
 function decodeHtmlEntities(s) {
   const t = document.createElement('textarea');
   t.innerHTML = s;
   return t.value;
-}
-function unescapeJsString(s) {
-  return s.replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|.)/g, (_, c) => {
-    if (c[0] === 'u' || c[0] === 'x') return String.fromCharCode(parseInt(c.slice(1), 16));
-    return { n: '\n', t: '\t', r: '' }[c] ?? c;
-  });
-}
-
-// Parse the raw HTML of a when2meet event page.
-function parseWhen2meetHtml(html) {
-  const times = [], names = [], ids = [], avail = [];
-  let m;
-  const reT = /TimeOfSlot\[(\d+)\]\s*=\s*(\d+)/g;
-  while ((m = reT.exec(html))) times[+m[1]] = +m[2];
-  const reN = /PeopleNames\[(\d+)\]\s*=\s*(['"])((?:\\.|(?!\2)[^\\])*)\2/g;
-  while ((m = reN.exec(html))) names[+m[1]] = decodeHtmlEntities(unescapeJsString(m[3]));
-  const reI = /PeopleIDs\[(\d+)\]\s*=\s*(\d+)/g;
-  while ((m = reI.exec(html))) ids[+m[1]] = m[2];
-  const reA = /AvailableAtSlot\[(\d+)\]\.push\(\s*(\d+)\s*\)/g;
-  while ((m = reA.exec(html))) (avail[+m[1]] ||= []).push(m[2]);
-
-  if (!times.filter(Boolean).length) {
-    throw new Error("Couldn't find any time slots in that page. Make sure it's a when2meet event page, or try the bookmark button instead.");
-  }
-  let name = '';
-  const nm = html.match(/id=["']NewEventNameDiv["'][^>]*>([\s\S]*?)<(?:br|\/div)/i);
-  if (nm) name = decodeHtmlEntities(nm[1].replace(/<[^>]+>/g, '')).trim();
-  if (!name) {
-    const tm = html.match(/<title>([\s\S]*?)<\/title>/i);
-    name = tm ? decodeHtmlEntities(tm[1]).replace(/\s*-?\s*when2meet\s*-?\s*/i, '').trim() : '';
-  }
-  const people = names.map((n, i) => [n, []]);
-  avail.forEach((list, s) => (list || []).forEach((id) => {
-    const k = ids.indexOf(id);
-    if (k >= 0 && people[k]) people[k][1].push(s);
-  }));
-  return { n: name, t: times, p: people.filter(Boolean) };
 }
 
 const b64urlDecode = (s) => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
@@ -1223,20 +1177,26 @@ function buildImport(W, tz, mode) {
   const sorted = [...new Set(W.t.filter(Boolean))].sort((a, b) => a - b);
   let step = Infinity;
   for (let i = 1; i < sorted.length; i++) step = Math.min(step, sorted[i] - sorted[i - 1]);
-  const slot = [15, 30, 60].includes(step / 60) ? step / 60 : 15;
+  const srcSlot = [15, 30, 60].includes(step / 60) ? step / 60 : SLOT_MIN;
 
   const keyOf = (l) => (mode === 'weekdays' ? l.wd : l.date);
   const valid = local.filter(Boolean);
   const days = [...new Set(valid.map(keyOf))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   if (days.length > MAX_DAYS) throw new Error(`That event spans ${days.length} days — Overlap supports up to ${MAX_DAYS}.`);
   const start = Math.min(...valid.map((l) => l.min));
-  const end = Math.min(1440, Math.max(...valid.map((l) => l.min)) + slot);
-  const rows = Math.round((end - start) / slot);
+  const span = Math.max(...valid.map((l) => l.min + srcSlot)) - start;
+  const end = Math.min(1440, start + Math.ceil(span / SLOT_MIN) * SLOT_MIN);
+  const rows = Math.max(1, Math.round((end - start) / SLOT_MIN));
 
-  const indexOf = local.map((l) => {
-    if (!l) return -1;
-    const r = (l.min - start) / slot;
-    return Number.isInteger(r) && r >= 0 && r < rows ? days.indexOf(keyOf(l)) * rows + r : -1;
+  const slotsOf = local.map((l) => {
+    if (!l) return [];
+    const c = days.indexOf(keyOf(l));
+    if (c < 0) return [];
+    const first = Math.max(0, Math.floor((l.min - start) / SLOT_MIN));
+    const last = Math.min(rows - 1, Math.ceil((l.min + srcSlot - start) / SLOT_MIN) - 1);
+    const out = [];
+    for (let r = first; r <= last; r++) out.push(c * rows + r);
+    return out;
   });
 
   const seen = new Map();
@@ -1246,12 +1206,12 @@ function buildImport(W, tz, mode) {
     const n = (seen.get(k) || 0) + 1;
     seen.set(k, n);
     if (n > 1) name = `${name} (${n})`;
-    const slots = [...new Set((idx || []).map((i) => indexOf[i]).filter((i) => i >= 0))].sort((a, b) => a - b);
+    const slots = [...new Set((idx || []).flatMap((i) => slotsOf[i] || []))].sort((a, b) => a - b);
     return { name, slots };
   });
 
   return {
-    ev: { name: (W.n || 'Imported from when2meet').slice(0, 120), mode, days, start_min: start, end_min: end, slot_min: slot, timezone: tz },
+    ev: { name: (W.n || 'Imported from when2meet').slice(0, 120), mode, days, start_min: start, end_min: end, slot_min: SLOT_MIN, timezone: tz },
     people,
   };
 }
@@ -1268,7 +1228,6 @@ async function renderImport() {
     } catch { toast('That import link looks damaged — try the bookmark again.'); }
     history.replaceState(null, '', location.pathname + location.search + '#/import');
   }
-  const proxy = (CONFIG.WHEN2MEET_PROXY || '').replace(/\/+$/, '');
 
   app.innerHTML = `${topbar(be)}
   <main class="import">
@@ -1283,71 +1242,21 @@ async function renderImport() {
 
   body.innerHTML = `
     <section class="card imp-step">
-      <h2>Paste the when2meet link</h2>
-      <form id="imp-link" class="imp-row" novalidate>
-        <input id="imp-url" class="text-in" inputmode="url" autocomplete="off" placeholder="https://www.when2meet.com/?12345678-AbCdE">
-        <button class="btn primary" type="submit">Import ${I.arrow}</button>
-      </form>
-      <p class="form-err" id="imp-err" role="alert"></p>
-      ${proxy ? '' : `<p class="hint">Pasting a link needs a small free helper that isn't set up yet (see the README, step 3). Meanwhile, use one of the options below — they work without any setup.</p>`}
-    </section>
-
-    <details class="card imp-step" ${proxy ? '' : 'open'}>
-      <summary><h2>Option B · One-click bookmark <span class="tag">Computer</span></h2></summary>
+      <h2>One-click bookmark <span class="tag">Computer</span></h2>
       <ol class="steps-list">
-        <li>Drag this button to your browser's bookmarks bar:
-          <a class="bookmarklet" id="bm" href="#" draggable="true">↗ Send to ${esc(APP_NAME)}</a></li>
+        <li>
+          <p>Drag this button to your browser's bookmarks bar:</p>
+          <a class="bookmarklet" id="bm" href="#" draggable="true" title="Drag to your bookmarks bar">${I.grip}<span>Send to ${esc(APP_NAME)}</span></a>
+        </li>
         <li>Open your when2meet event.</li>
         <li>Click the <b>Send to ${esc(APP_NAME)}</b> bookmark — this page opens with everything filled in.</li>
       </ol>
-      <p class="hint">Can't drag? Right-click the button → copy link, then add a new bookmark and paste it as the URL.</p>
-    </details>
-
-    <details class="card imp-step">
-      <summary><h2>Option C · Paste the page source <span class="tag">Any device</span></h2></summary>
-      <ol class="steps-list">
-        <li>Open the when2meet event. On a computer press <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>U</kbd> to view the source. On a phone, put <code>view-source:</code> in front of the link (works in Chrome on Android).</li>
-        <li>Select all, copy, and paste it here.</li>
-      </ol>
-      <textarea id="imp-src" class="text-in area" placeholder="Paste the page source here…" spellcheck="false"></textarea>
-      <button class="btn" id="imp-src-btn" type="button">Read page source</button>
-      <p class="form-err" id="imp-src-err" role="alert"></p>
-    </details>`;
+      <p class="hint">Bookmarks bar hidden? Show it from your browser's View menu. Can't drag? Right-click the button → copy link, then add a bookmark with that URL.</p>
+    </section>`;
 
   const bm = $('#bm');
   bm.href = bookmarkletCode();
   bm.addEventListener('click', (e) => { e.preventDefault(); toast('Drag this button to your bookmarks bar'); });
-
-  $('#imp-link').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const err = $('#imp-err');
-    err.textContent = '';
-    const url = $('#imp-url').value.trim();
-    const m = url.match(W2M_LINK);
-    if (!m) { err.textContent = 'That doesn\'t look like a when2meet event link (it should contain "when2meet.com/?").'; return; }
-    if (!proxy) { err.textContent = 'Link import isn\'t set up on this site yet — use Option B or C below.'; $$('details.imp-step').forEach((d) => { d.open = true; }); return; }
-    const btn = e.submitter || $('#imp-link button');
-    btn.disabled = true; btn.textContent = 'Fetching…';
-    try {
-      const r = await fetch(`${proxy}/?url=${encodeURIComponent('https://www.when2meet.com/?' + m[1])}`);
-      if (!r.ok) throw new Error(`when2meet returned an error (${r.status}). Check the link.`);
-      setImportData(parseWhen2meetHtml(await r.text()));
-      renderImportPreview(body, be);
-    } catch (ex) {
-      err.textContent = ex.message === 'Failed to fetch' ? 'Couldn\'t reach the import helper. Check WHEN2MEET_PROXY in config.js.' : ex.message;
-      btn.disabled = false; btn.innerHTML = `Import ${I.arrow}`;
-    }
-  });
-
-  $('#imp-src-btn').addEventListener('click', () => {
-    const err = $('#imp-src-err');
-    err.textContent = '';
-    try {
-      setImportData(parseWhen2meetHtml($('#imp-src').value));
-      renderImportPreview(body, be);
-      window.scrollTo(0, 0);
-    } catch (ex) { err.textContent = ex.message; }
-  });
 }
 
 function setImportData(W) {
