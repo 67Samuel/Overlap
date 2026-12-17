@@ -5,12 +5,12 @@ import json
 import os
 import sys
 from collections.abc import Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 DEFAULT_STORAGE_LIMIT_BYTES = 1024 ** 3  # Firestore Spark plan: 1 GiB
 DEFAULT_THRESHOLD_RATIO = 0.95
+STORAGE_SAFETY_RATIO = 0.0005  # Trigger just under 95% to cover Firestore metadata overhead.
 EVENT_SUBCOLLECTIONS = ("participants", "locks")
-STORAGE_METRIC = "firestore.googleapis.com/storage/data_and_index_storage_bytes"
 
 
 def _string_size(value):
@@ -37,78 +37,58 @@ def _value_size(value):
     raise TypeError(f"Unsupported Firestore value type: {type(value).__name__}")
 
 
-def document_size(snapshot):
-    """Return Firestore's documented lower-bound size for a document in bytes."""
-    name_size = sum(_string_size(part) for part in snapshot.reference.path.split("/")) + 16
+def document_stored_bytes(snapshot):
+    """Estimate a document's Firestore storage, including default single-field indexes."""
+    parts = snapshot.reference.path.split("/")
+    name_size = sum(_string_size(part) for part in parts) + 16
+    parent_size = 0 if len(parts) <= 2 else sum(_string_size(part) for part in parts[:-2]) + 16
     fields = snapshot.to_dict() or {}
-    fields_size = sum(_string_size(k) + _value_size(v) for k, v in fields.items())
-    return name_size + fields_size + 32
 
+    total = name_size + 32
+    for field, value in fields.items():
+        value_size = _value_size(value)
+        field_size = _string_size(field)
+        total += field_size + value_size
 
-def event_size(snapshot):
-    """Return the combined document size of an event and its subcollection data."""
-    total = document_size(snapshot)
-    for collection_id in EVENT_SUBCOLLECTIONS:
-        for child in snapshot.reference.collection(collection_id).stream():
-            total += document_size(child)
+        # Firestore indexes each array element plus the array itself (even when empty).
+        if isinstance(value, (list, tuple)):
+            indexed_sizes = [_value_size(item) for item in value] + [value_size]
+        else:
+            indexed_sizes = [value_size]
+        for indexed_size in indexed_sizes:
+            # One collection-scoped and one collection-group-scoped single-field entry.
+            total += name_size + parent_size + field_size + indexed_size + 32
+            total += name_size + field_size + indexed_size + 48
     return total
 
 
-def parse_storage_bytes(payload):
-    latest = {}
-    for index, series in enumerate(payload.get("timeSeries", [])):
-        points = series.get("points") or []
-        if not points:
-            continue
-        point = max(points, key=lambda p: p.get("interval", {}).get("endTime", ""))
-        value = point.get("value", {})
-        if "int64Value" in value:
-            latest[index] = int(value["int64Value"])
-        elif "doubleValue" in value:
-            latest[index] = int(value["doubleValue"])
-    return sum(latest.values())
+def event_stored_bytes(snapshot):
+    """Return the combined storage of an event and its participants and locks."""
+    total = document_stored_bytes(snapshot)
+    for collection_id in EVENT_SUBCOLLECTIONS:
+        for child in snapshot.reference.collection(collection_id).stream():
+            total += document_stored_bytes(child)
+    return total
 
 
-def _rfc3339(value):
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+def get_storage_bytes(db):
+    total = 0
+    for snapshot in db.collection("events").stream():
+        total += event_stored_bytes(snapshot)
+    return total
 
 
-def get_storage_bytes(session, project_id, now=None):
-    end = now or datetime.now(timezone.utc)
-    start = end - timedelta(minutes=10)
-    response = session.get(
-        f"https://monitoring.googleapis.com/v3/projects/{project_id}/timeSeries",
-        params={
-            "filter": (
-                f'metric.type="{STORAGE_METRIC}" '
-                'AND resource.type="firestore.googleapis.com/Database" '
-                'AND resource.labels.database_id="(default)"'
-            ),
-            "interval.startTime": _rfc3339(start),
-            "interval.endTime": _rfc3339(end),
-        },
-        timeout=30,
-    )
-    if not response.ok:
-        raise RuntimeError(
-            f"Monitoring API request failed ({response.status_code}): {response.text[:500]}"
-        )
-    return parse_storage_bytes(response.json())
-
-
-def trim_to_cap(db, session, project_id, limit_bytes, threshold_ratio):
-    threshold_bytes = int(limit_bytes * threshold_ratio)
-    used_bytes = get_storage_bytes(session, project_id)
+def trim_to_cap(db, limit_bytes, threshold_ratio):
+    trigger_bytes = int(limit_bytes * threshold_ratio) - int(limit_bytes * STORAGE_SAFETY_RATIO)
+    used_bytes = get_storage_bytes(db)
     print(
-        f"Firestore storage: {used_bytes:,} / {limit_bytes:,} bytes "
+        f"Estimated Firestore storage: {used_bytes:,} / {limit_bytes:,} bytes "
         f"({used_bytes / limit_bytes:.2%}); threshold {threshold_ratio:.0%}"
     )
-    if used_bytes < threshold_bytes:
+    if used_bytes < trigger_bytes:
         return 0
 
-    # Document sizes are a lower bound on what Firestore actually frees because
-    # index entries also consume storage, so this cannot leave the cap exceeded.
-    bytes_to_free = used_bytes - threshold_bytes + 1
+    bytes_to_free = used_bytes - trigger_bytes + 1
     freed_bytes = 0
     deleted = 0
     while freed_bytes < bytes_to_free:
@@ -119,15 +99,15 @@ def trim_to_cap(db, session, project_id, limit_bytes, threshold_ratio):
             print("No events left to delete; Firestore may still contain non-event data.")
             break
         for snapshot in oldest:
-            size = event_size(snapshot)
+            size = event_stored_bytes(snapshot)
             event_id = snapshot.id
             db.recursive_delete(snapshot.reference)
             freed_bytes += size
             deleted += 1
-            print(f"Deleted oldest event {event_id} (freed at least {size:,} bytes)")
+            print(f"Deleted oldest event {event_id} (freed about {size:,} bytes)")
             if freed_bytes >= bytes_to_free:
                 break
-    print(f"Cleanup finished: deleted {deleted} event(s), freed >= {freed_bytes:,} bytes")
+    print(f"Cleanup finished: deleted {deleted} event(s), freed about {freed_bytes:,} bytes")
     return deleted
 
 
@@ -150,7 +130,6 @@ def main():
         print("Invalid storage threshold ratio", file=sys.stderr)
         return 1
 
-    from google.auth.transport.requests import AuthorizedSession
     from google.cloud import firestore
     from google.oauth2 import service_account
 
@@ -163,14 +142,7 @@ def main():
         database="(default)",
         credentials=credentials,
     )
-    session = AuthorizedSession(credentials)
-    trim_to_cap(
-        db,
-        session,
-        project_id,
-        DEFAULT_STORAGE_LIMIT_BYTES,
-        DEFAULT_THRESHOLD_RATIO,
-    )
+    trim_to_cap(db, DEFAULT_STORAGE_LIMIT_BYTES, DEFAULT_THRESHOLD_RATIO)
     return 0
 
 
