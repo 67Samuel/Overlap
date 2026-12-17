@@ -89,7 +89,10 @@ def get_storage_bytes(session, project_id, now=None):
         },
         timeout=30,
     )
-    response.raise_for_status()
+    if not response.ok:
+        raise RuntimeError(
+            f"Monitoring API request failed ({response.status_code}): {response.text[:500]}"
+        )
     return parse_storage_bytes(response.json())
 
 
