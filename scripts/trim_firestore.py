@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Delete the oldest Overlap events once Firestore storage reaches 95% of its limit."""
+"""Delete the oldest Overlap events once Firestore storage nears 95% of its limit."""
 
 import json
 import os

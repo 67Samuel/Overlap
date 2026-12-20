@@ -22,7 +22,13 @@
     "ignore": [
       "firebase.json",
       "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "README.md",
+      "docs/**",
+      "scripts/**",
+      "firestore.rules",
+      "firestore.indexes.json",
+      "skills-lock.json"
     ],
     "redirects": [
       {

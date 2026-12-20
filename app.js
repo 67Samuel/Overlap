@@ -6,6 +6,7 @@ import { startUpdates, setUpdateGuard } from './updates.js';
 const APP_NAME = CONFIG.APP_NAME || 'Overlap';
 const HOME_TITLE = `${APP_NAME} — Free Group Scheduling & Availability Finder`;
 const HOME_EXTRA = document.getElementById('home-extra')?.outerHTML || '';
+const HOME_HERO = document.querySelector('.hero')?.outerHTML || '';
 const app = document.getElementById('app');
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -354,7 +355,7 @@ function accountHTML(be) {
 function topbar(be, right = '') {
   CURRENT_BE = be;
   const badge = be && be.mode === 'demo'
-    ? '<span class="badge" title="Events are stored only in this browser. Add your Firebase config in config.js to share across devices.">Demo mode</span>'
+    ? '<span class="badge" title="Events are stored only in this browser. Set FIREBASE in config.js to share across devices.">Demo mode</span>'
     : '';
   const account = be && be.mode === 'cloud' ? `<span id="account-slot" class="account-slot">${accountHTML(be)}</span>` : '';
   return `<header class="topbar"><a class="brand" href="#/">${LOGO}<span>${esc(APP_NAME)}</span></a><div class="topbar-r">${badge}${account}${right}</div></header>`;
@@ -597,36 +598,12 @@ function tzOptions() {
   return tzs.map((t) => `<option value="${esc(t)}"${t === H.tz ? ' selected' : ''}>${esc(t.replace(/_/g, ' '))}</option>`).join('');
 }
 
-function heroArt() {
-  // decorative mini heatmap
-  const vals = [
-    [0, 1, 2, 1, 0, 0], [1, 3, 4, 3, 1, 0], [2, 4, 6, 5, 2, 1],
-    [1, 3, 5, 6, 4, 1], [0, 2, 3, 3, 2, 0], [0, 1, 1, 2, 1, 0], [0, 0, 1, 1, 0, 0],
-  ];
-  let cells = '';
-  for (let r = 0; r < 6; r++) for (let c = 0; c < 7; c++) {
-    const v = vals[c][r];
-    cells += `<i style="--a:${(v / 6).toFixed(2)}"${v === 6 ? ' class="all"' : ''}></i>`;
-  }
-  return `<div class="hero-art" aria-hidden="true">
-    <div class="ha-head">${WD.map((w) => `<span>${w[0]}</span>`).join('')}</div>
-    <div class="ha-grid">${cells}</div>
-    <div class="ha-tag">${I.star} Wed 2–3 PM · everyone's free</div>
-  </div>`;
-}
-
 async function renderHome() {
   const be = await backendReady;
   document.title = HOME_TITLE;
   app.innerHTML = `${topbar(be)}
   <main class="home">
-    <section class="hero">
-      <p class="eyebrow">Group scheduling without the email chain</p>
-      <h1>Find the time that <span class="hl">works for everyone.</span></h1>
-      <p class="lede">Pick some dates, share one link, and watch everyone's free time overlap as they fill it in. No account needed to create or answer an event, works great on phones — optional sign-in just keeps your links in one list.</p>
-      <a class="import-link" href="#/import"><span class="w2m-dot"></span>Already have a when2meet? <b>Import it</b> ${I.arrow}</a>
-      ${heroArt()}
-    </section>
+    ${HOME_HERO}
 
     <form class="card create" id="create" novalidate>
       <div class="create-h"><h2>New event</h2><span class="muted">Takes about 20 seconds</span></div>
@@ -819,7 +796,7 @@ async function renderLinks() {
   const be = await backendReady;
   document.title = `My links · ${APP_NAME}`;
   if (be.mode !== 'cloud') {
-    app.innerHTML = `${topbar(be)}<main class="center-msg"><h1>My links</h1><p class="muted">Accounts need cloud sync. Add your Firebase config in config.js to collect links across devices.</p><a class="btn primary" href="#/">Create an event</a></main>`;
+    app.innerHTML = `${topbar(be)}<main class="center-msg"><h1>My links</h1><p class="muted">Accounts need cloud sync. Set FIREBASE in config.js to collect links across devices.</p><a class="btn primary" href="#/">Create an event</a></main>`;
     return;
   }
   app.innerHTML = `${topbar(be)}<main class="center-msg"><div class="spinner"></div></main>`;
@@ -880,7 +857,7 @@ async function loadLinksPage(be, requestedPage) {
     break;
   }
   if (missingCount) {
-    LINKS_VIEW.notice = `${plural(missingCount, 'link')} in your list ${missingCount === 1 ? 'is' : 'are'} no longer available. It may have been removed under Overlap’s free storage policy.`;
+    LINKS_VIEW.notice = `${plural(missingCount, 'link')} in your list ${missingCount === 1 ? 'is' : 'are'} no longer available. It may have been removed under Overlap’s free storage cleanup.`;
   }
 }
 

@@ -32,7 +32,7 @@ Paint with one finger on a phone or use a mouse on desktop. The layout adapts wi
 - **Live group heatmap.** The grid updates as people respond. Darker cells mean more people are free.
 - **Best times.** The top slots are ranked automatically. Tap a slot to see exactly who can and can't make it.
 - **Quick fill.** Type your availability in plain English — like *"weekdays after 6pm, busy Friday"* — and review the preview before applying it. It runs in your browser, needs no AI service, and copes with typos.
-- **Specific dates or recurring weekdays.** Choose 15-minute slots and a clear time zone label.
+- **Specific dates or recurring weekdays.** Uses 15-minute slots and shows a clear time zone label.
 - **Optional per-person passwords.** Stop others from changing someone else's answers — the same idea as when2meet.
 - **Import from when2meet.** A one-click bookmark copies an event's dates, times, and everyone's availability into a new Overlap event, leaving the original untouched.
 - **Optional Google account.** Sign in to keep links you create or join in one private **My links** list. Accounts only consolidate links — they do not change how links work or how long they last.
@@ -48,7 +48,7 @@ Paint with one finger on a phone or use a mouse on desktop. The layout adapts wi
 - Overlap is **free to use**, with no paid plan.
 - Anyone with an event link can open it and add their name.
 - Signing in is optional. It only saves links to **My links**; it does not make links permanent or private.
-- Links are best-effort: under the free storage cleanup, older events may be removed when storage fills up. Saving a link in **My links** does not exempt it from cleanup.
+- Links are best-effort: under the free storage cleanup, older events may be removed when storage nears the free-plan limit. Saving a link in **My links** does not exempt it from cleanup.
 - Deleting your account removes only your sign-in and saved list; links you created or joined are not deleted.
 
 ## Open source
@@ -64,7 +64,15 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-Without a Firebase config in `config.js`, the app runs in demo mode and stores events only in your browser. Opening `index.html` directly from disk won't work, because browsers block ES modules on `file://`.
+The committed `config.js` holds the public Firebase web config used by the hosted app. To run in demo mode, set `FIREBASE` to `null` in `config.js`; events are then stored only in your browser and accounts are disabled. Opening `index.html` directly from disk won't work, because browsers block ES modules on `file://`.
+
+### Deploy
+
+```bash
+firebase deploy --only hosting,firestore
+```
+
+Hosting serves only the app assets listed in `firebase.json`; Firestore rules and indexes come from `firestore.rules` and `firestore.indexes.json`. The daily [Firestore storage cleanup](.github/workflows/trim-firestore.yml) removes the oldest events near the free-plan storage limit.
 
 ---
 

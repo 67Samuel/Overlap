@@ -1,10 +1,11 @@
 rules_version = '2';
 
 // Overlap — Firestore security rules
-// Paste this whole file into Firebase console → Firestore Database → Rules → Publish.
+// Deploy with: firebase deploy --only firestore:rules
+// (Or paste this whole file into Firebase console → Firestore Database → Rules → Publish.)
 //
 // Model
-//   events/{eventId}                      public read, create-only (never edited/deleted by clients)
+//   events/{eventId}                      public get, create-only (never edited/deleted by clients)
 //   events/{eventId}/participants/{pid}   public read; write only with a valid "lock" in the same batch
 //   events/{eventId}/locks/{pid}          NEVER readable; holds a hash of the participant's password
 //   users/{uid}                           private saved-link list (links: event IDs, max 500)
