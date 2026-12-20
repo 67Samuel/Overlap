@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://overlap-32824.web.app/sitemap.xml
