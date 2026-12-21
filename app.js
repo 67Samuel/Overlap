@@ -1,6 +1,6 @@
 import { CONFIG } from './config.js';
 import { parseAvailability, rulesToSlots, describeDays, EXAMPLES } from './smartfill.js';
-import { startUpdates, setUpdateGuard } from './updates.js';
+import { startUpdates, setUpdateGuard, startServiceWorker } from './updates.js';
 
 /* ═══════════════════════════ helpers ═══════════════════════════ */
 const APP_NAME = CONFIG.APP_NAME || 'Overlap';
@@ -78,6 +78,7 @@ const I = {
   pointer: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5h-.6a6 6 0 0 1-4.6-2.2L4.3 15a1.6 1.6 0 0 1 2.5-2L9 15"/></svg>',
   star: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>',
   grip: '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>',
+  install: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v11M8 10l4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>',
   google: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.4-.18-2.07H12v3.92h5.38a4.6 4.6 0 0 1-2 3.02v2.51h3.24c1.9-1.75 2.98-4.33 2.98-7.38z"/><path fill="#34A853" d="M12 22c2.7 0 4.97-.9 6.62-2.39l-3.24-2.51c-.9.6-2.05.96-3.38.96-2.6 0-4.8-1.76-5.59-4.12H3.06v2.59A10 10 0 0 0 12 22z"/><path fill="#FBBC05" d="M6.41 13.94a6 6 0 0 1 0-3.88V7.47H3.06a10 10 0 0 0 0 9.06l3.35-2.59z"/><path fill="#EA4335" d="M12 6.06c1.47 0 2.79.5 3.83 1.5l2.87-2.87C16.97 3.05 14.7 2 12 2a10 10 0 0 0-8.94 5.47l3.35 2.59C7.2 7.82 9.4 6.06 12 6.06z"/></svg>',
 };
 const LOGO = '<svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><circle cx="12" cy="16" r="9" fill="var(--accent)"/><circle cx="20" cy="16" r="9" fill="var(--heat)" fill-opacity=".85"/></svg>';
@@ -339,6 +340,120 @@ async function cloudBackend() {
 
 const backendReady = CONFIG.FIREBASE ? cloudBackend() : Promise.resolve(localBackend());
 
+/* ═══════════════════════════ install (PWA) ═══════════════════════════ */
+const INSTALL_DISMISS_KEY = 'overlap:install-dismissed';
+const INSTALL_COOLDOWN = 14 * 24 * 60 * 60 * 1000;
+const standaloneMQ = window.matchMedia('(display-mode: standalone)');
+const PWA = { prompt: null, installed: false, ready: false };
+
+function isStandalone() {
+  return standaloneMQ.matches || window.navigator.standalone === true;
+}
+function isIos() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function installDismissed() {
+  return Number(store.get(INSTALL_DISMISS_KEY, 0)) > Date.now();
+}
+function markInstallDismissed() {
+  store.set(INSTALL_DISMISS_KEY, Date.now() + INSTALL_COOLDOWN);
+}
+function canInstall() {
+  return PWA.ready && !PWA.installed && !isStandalone() && !installDismissed()
+    && Boolean(PWA.prompt || typeof navigator.install === 'function' || isIos());
+}
+function installButtonHTML() {
+  return `<button class="btn ghost sm install-btn" type="button" data-install-app${canInstall() ? '' : ' hidden'} aria-label="Install app" title="Install app">${I.install}<span class="install-label">Install app</span></button>`;
+}
+function syncInstallUI() {
+  const show = canInstall();
+  $$('[data-install-app]').forEach((btn) => {
+    if (!show && document.activeElement === btn) {
+      document.querySelector('.brand')?.focus({ preventScroll: true });
+    }
+    btn.hidden = !show;
+  });
+}
+function finishInstall() {
+  PWA.installed = true;
+  PWA.prompt = null;
+  syncInstallUI();
+  toast('Overlap installed');
+}
+function openInstallHelp() {
+  showSheet(`
+    <button class="sheet-x icon-btn" type="button" aria-label="Close">${I.x}</button>
+    <div class="auth-sheet">
+      <p class="eyebrow">Install ${esc(APP_NAME)}</p>
+      <h2 id="install-title">Add ${esc(APP_NAME)} to your Home Screen</h2>
+      <p class="muted">Open it like any other app, with a full-screen view and quicker access.</p>
+      <ol class="steps-list install-steps">
+        <li>Tap <b>Share</b> in your browser toolbar.</li>
+        <li>Choose <b>Add to Home Screen</b>.</li>
+        <li>Tap <b>Add</b> to finish.</li>
+      </ol>
+      <button class="btn ghost sm" id="install-dismiss" type="button">Not now</button>
+    </div>`, { kind: 'install', labelledby: 'install-title' });
+  $('#install-dismiss')?.addEventListener('click', () => {
+    markInstallDismissed();
+    closeSheet();
+    syncInstallUI();
+  });
+}
+async function startInstall() {
+  if (!canInstall()) return;
+  if (PWA.prompt) {
+    const promptEvent = PWA.prompt;
+    PWA.prompt = null;
+    try {
+      await promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice?.outcome === 'accepted') {
+        finishInstall();
+      } else {
+        markInstallDismissed();
+        syncInstallUI();
+      }
+    } catch (err) {
+      console.warn('Install prompt failed:', err);
+      toast('Could not start installation');
+      syncInstallUI();
+    }
+    return;
+  }
+  if (typeof navigator.install === 'function') {
+    try {
+      await navigator.install();
+      finishInstall();
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        toast('Installation cancelled');
+      } else {
+        console.warn('Install failed:', err);
+        toast('Could not start installation');
+      }
+    }
+    return;
+  }
+  if (isIos()) openInstallHelp();
+}
+function initInstall() {
+  if (isStandalone()) PWA.installed = true;
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    PWA.prompt = event;
+    syncInstallUI();
+  });
+  window.addEventListener('appinstalled', finishInstall);
+  standaloneMQ.addEventListener?.('change', syncInstallUI);
+  document.addEventListener('click', (event) => {
+    if (event.target.closest?.('[data-install-app]')) startInstall();
+  });
+  const reveal = () => setTimeout(() => { PWA.ready = true; syncInstallUI(); }, 500);
+  if (document.readyState === 'complete') reveal();
+  else window.addEventListener('load', reveal, { once: true });
+}
+
 /* ═══════════════════════════ shell / router ═══════════════════════════ */
 let cleanups = [];
 function cleanup() { cleanups.forEach((f) => { try { f(); } catch { /* ignore */ } }); cleanups = []; }
@@ -358,7 +473,7 @@ function topbar(be, right = '') {
     ? '<span class="badge" title="Events are stored only in this browser. Set FIREBASE in config.js to share across devices.">Demo mode</span>'
     : '';
   const account = be && be.mode === 'cloud' ? `<span id="account-slot" class="account-slot">${accountHTML(be)}</span>` : '';
-  return `<header class="topbar"><a class="brand" href="#/">${LOGO}<span>${esc(APP_NAME)}</span></a><div class="topbar-r">${badge}${account}${right}</div></header>`;
+  return `<header class="topbar"><a class="brand" href="#/">${LOGO}<span>${esc(APP_NAME)}</span></a><div class="topbar-r">${badge}${installButtonHTML()}${account}${right}</div></header>`;
 }
 
 function renderAccountSlot() {
@@ -2017,6 +2132,11 @@ function renderImportPreview(body, be) {
   });
 }
 
+initInstall();
 setUpdateGuard(() => Boolean(E && (E.qf?.open || ['pending', 'saving', 'error'].includes(E.save))));
 startUpdates();
 route();
+startServiceWorker({
+  url: new URL('./sw.js', import.meta.url).href,
+  scope: new URL('./', import.meta.url).href,
+});

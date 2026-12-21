@@ -60,6 +60,7 @@ html.sheet-open { overflow: hidden; }
 body {
   margin: 0;
   min-height: 100dvh;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   background:
     radial-gradient(1200px 500px at 85% -10%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
     radial-gradient(900px 400px at -10% 10%, color-mix(in srgb, var(--heat) 8%, transparent), transparent 60%),
@@ -111,6 +112,13 @@ p { margin: 0; text-wrap: pretty; }
 }
 .acct-avatar:hover { border-color: var(--muted); }
 .acct-signin { border-color: var(--line-2); }
+.btn.ghost.install-btn { gap: 6px; border-color: color-mix(in srgb, var(--accent) 30%, var(--line-2)); color: var(--accent); }
+.btn.ghost.install-btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); color: var(--accent); }
+@media (max-width: 600px) {
+  .btn.ghost.install-btn { height: 44px; padding: 0 10px; }
+  .install-label { display: none; }
+  .update-banner .btn.sm { height: 44px; }
+}
 .badge {
   font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
   background: #FFF1CF; color: var(--warn); cursor: help;
@@ -462,6 +470,18 @@ p { margin: 0; text-wrap: pretty; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+.update-banner {
+  position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 90;
+  transform: translateX(-50%); width: min(440px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 12px 10px 16px; border-radius: 18px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line-2);
+  box-shadow: 0 12px 34px -12px rgba(0, 0, 0, .35); font-size: 14px; font-weight: 600;
+}
+.update-banner[hidden] { display: none; }
+.update-banner-text { flex: 1 1 180px; line-height: 1.35; }
+.update-banner-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+
 .sheet {
   position: fixed; inset: 0; z-index: 60;
   width: 100%; height: 100%; max-width: none; max-height: none; margin: 0;
@@ -484,6 +504,8 @@ p { margin: 0; text-wrap: pretty; }
 .auth-sheet { display: flex; flex-direction: column; gap: 14px; max-width: 440px; margin: 0 auto; padding: 4px 2px 2px; }
 .auth-sheet h2 { font: 700 24px/1.15 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .auth-sheet p { line-height: 1.5; }
+.install-steps { gap: 10px; }
+.install-steps b { font-weight: 700; }
 .acct-id { display: flex; align-items: center; gap: 12px; }
 .acct-id h2 { font-size: 21px; }
 .avatar.acct-avatar-lg { width: 44px; height: 44px; font-size: 15px; }
