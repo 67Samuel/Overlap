@@ -371,46 +371,67 @@ function onAuthSettled(first) {
   refreshSaveSlot(true);
   if (first) return;
   const sheet = $('#sheet');
-  if (sheet && !sheet.hidden && sheet.dataset.kind === 'auth') closeSheet();
+  if (sheet && sheet.open && sheet.dataset.kind === 'auth') closeSheet();
   if (location.hash.startsWith('#/links')) route();
 }
 
-function showSheet(html, { kind = '', onClose = null } = {}) {
+function finishSheetClose() {
   const sheet = $('#sheet');
   if (!sheet) return;
+  const cb = sheet._onClose;
+  const opener = sheet._opener;
+  sheet._onClose = null;
+  sheet._opener = null;
+  sheet.innerHTML = '';
+  sheet.dataset.kind = '';
+  sheet.removeAttribute('aria-labelledby');
+  sheet.onclick = null;
+  document.documentElement.classList.remove('sheet-open');
+  if (cb) cb();
+  if (opener && opener.isConnected && !sheet.open && document.activeElement === document.body) {
+    opener.focus({ preventScroll: true });
+  }
+}
+
+function showSheet(html, { kind = '', onClose = null, labelledby = '' } = {}) {
+  const sheet = $('#sheet');
+  if (!sheet) return;
+  if (!sheet.open) sheet._opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   sheet.dataset.kind = kind;
   sheet._onClose = onClose;
+  if (labelledby) sheet.setAttribute('aria-labelledby', labelledby);
+  else sheet.removeAttribute('aria-labelledby');
   sheet.innerHTML = `<div class="sheet-inner">${html}</div>`;
-  sheet.hidden = false;
   sheet.onclick = (e) => {
     if (e.target === sheet || e.target.closest('.sheet-x')) closeSheet();
   };
+  if (!sheet.open) {
+    sheet.showModal();
+    document.documentElement.classList.add('sheet-open');
+  } else {
+    sheet.querySelector('.sheet-x')?.focus({ preventScroll: true });
+  }
 }
 
 function closeSheet() {
   const sheet = $('#sheet');
-  if (!sheet || sheet.hidden) return;
-  const cb = sheet._onClose;
-  sheet.hidden = true;
-  sheet.innerHTML = '';
-  sheet.dataset.kind = '';
-  sheet.onclick = null;
-  sheet._onClose = null;
-  if (cb) cb();
+  if (!sheet || !sheet.open) return;
+  sheet.close();
+  finishSheetClose();
 }
 
 function openSignInSheet() {
   if (!CURRENT_BE || CURRENT_BE.mode !== 'cloud') return;
   showSheet(`
     <button class="sheet-x icon-btn" type="button" aria-label="Close">${I.x}</button>
-    <div class="auth-sheet" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-sheet">
       <p class="eyebrow">Optional account</p>
       <h2 id="auth-title">Keep your links in one list</h2>
       <p class="muted">Signing in keeps your links in one list. It does not make links permanent or private — anyone with a link can still open it, and every link remains subject to Overlap’s free storage cleanup.</p>
       <button class="btn primary big" id="google-signin" type="button">${I.google} Continue with Google</button>
       <p class="form-err" id="auth-err" role="alert"></p>
       <p class="hint">No account is needed to create an event or add your times.</p>
-    </div>`, { kind: 'auth' });
+    </div>`, { kind: 'auth', labelledby: 'auth-title' });
   $('#google-signin').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const err = $('#auth-err');
@@ -440,7 +461,7 @@ function openAccountSheet() {
   const email = u.email && u.email !== label ? `<p class="muted small">${esc(u.email)}</p>` : '';
   showSheet(`
     <button class="sheet-x icon-btn" type="button" aria-label="Close">${I.x}</button>
-    <div class="auth-sheet" role="dialog" aria-modal="true" aria-labelledby="acct-title">
+    <div class="auth-sheet">
       <p class="eyebrow">Account</p>
       <div class="acct-id">
         <span class="avatar acct-avatar-lg" style="--h:${hue(label)}">${esc(initials(label))}</span>
@@ -453,7 +474,7 @@ function openAccountSheet() {
         <p class="hint">This deletes your account and saved list only. Links you created or joined are not deleted and remain subject to normal cleanup.</p>
       </div>
       <p class="form-err" id="acct-err" role="alert"></p>
-    </div>`, { kind: 'auth' });
+    </div>`, { kind: 'auth', labelledby: 'acct-title' });
   $('#acct-my-links').addEventListener('click', closeSheet);
   $('#acct-signout').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -474,7 +495,7 @@ function openAccountSheet() {
 function openDeleteAccountSheet() {
   showSheet(`
     <button class="sheet-x icon-btn" type="button" aria-label="Close">${I.x}</button>
-    <div class="auth-sheet" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+    <div class="auth-sheet">
       <p class="eyebrow">Delete account</p>
       <h2 id="delete-title">Delete your account?</h2>
       <p class="muted">This deletes your account and saved list only. Links you created or joined are not deleted and remain subject to normal cleanup.</p>
@@ -482,7 +503,7 @@ function openDeleteAccountSheet() {
       <button class="btn big" id="delete-cancel" type="button">Keep account</button>
       <p class="form-err" id="delete-err" role="alert"></p>
       <p class="hint">Google will ask you to confirm it’s you before deleting the account.</p>
-    </div>`, { kind: 'confirm' });
+    </div>`, { kind: 'confirm', labelledby: 'delete-title' });
   $('#delete-cancel').addEventListener('click', openAccountSheet);
   $('#delete-confirm').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -504,14 +525,14 @@ function openDeleteAccountSheet() {
 function openRemoveLinkSheet(id, onRemoved) {
   showSheet(`
     <button class="sheet-x icon-btn" type="button" aria-label="Close">${I.x}</button>
-    <div class="auth-sheet" role="dialog" aria-modal="true" aria-labelledby="remove-title">
+    <div class="auth-sheet">
       <p class="eyebrow">My links</p>
       <h2 id="remove-title">Remove this link from your list?</h2>
       <p class="muted">The shared link and everyone’s responses will not be changed.</p>
       <button class="btn primary big" id="remove-confirm" type="button">Remove from my links</button>
       <button class="btn big" id="remove-cancel" type="button">Cancel</button>
       <p class="form-err" id="remove-err" role="alert"></p>
-    </div>`, { kind: 'confirm' });
+    </div>`, { kind: 'confirm', labelledby: 'remove-title' });
   $('#remove-cancel').addEventListener('click', closeSheet);
   $('#remove-confirm').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -551,9 +572,12 @@ document.addEventListener('click', (e) => {
   if (trigger.dataset.authAction === 'signin') openSignInSheet();
   else if (trigger.dataset.authAction === 'account') openAccountSheet();
 });
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('#sheet')?.hidden) closeSheet();
-});
+const sheetEl = $('#sheet');
+if (sheetEl) {
+  sheetEl.addEventListener('close', () => {
+    if (!sheetEl.open) finishSheetClose();
+  });
+}
 
 async function route() {
   cleanup();
@@ -611,10 +635,10 @@ async function renderHome() {
         <input id="ev-name" maxlength="120" placeholder="e.g. Team offsite planning" autocomplete="off" enterkeyhint="done">
       </label>
 
-      <div class="field"><span>Which days might work?</span>
-        <div class="seg" role="tablist" id="mode-seg">
-          <button type="button" role="tab" data-mode="dates" class="${H.mode === 'dates' ? 'on' : ''}">Specific dates</button>
-          <button type="button" role="tab" data-mode="weekdays" class="${H.mode === 'weekdays' ? 'on' : ''}">Days of the week</button>
+      <div class="field"><span id="mode-label">Which days might work?</span>
+        <div class="seg" role="group" aria-labelledby="mode-label" id="mode-seg">
+          <button type="button" data-mode="dates" class="${H.mode === 'dates' ? 'on' : ''}" aria-pressed="${H.mode === 'dates'}">Specific dates</button>
+          <button type="button" data-mode="weekdays" class="${H.mode === 'weekdays' ? 'on' : ''}" aria-pressed="${H.mode === 'weekdays'}">Days of the week</button>
         </div>
       </div>
       <div id="days-picker"></div>
@@ -635,7 +659,11 @@ async function renderHome() {
   const form = $('#create');
   $$('#mode-seg button').forEach((b) => b.addEventListener('click', () => {
     H.mode = b.dataset.mode;
-    $$('#mode-seg button').forEach((x) => x.classList.toggle('on', x === b));
+    $$('#mode-seg button').forEach((x) => {
+      const on = x === b;
+      x.classList.toggle('on', on);
+      x.setAttribute('aria-pressed', on);
+    });
     renderPicker();
   }));
   $('#t-start').addEventListener('change', (e) => { H.start = +e.target.value; });
@@ -799,7 +827,7 @@ async function renderLinks() {
     app.innerHTML = `${topbar(be)}<main class="center-msg"><h1>My links</h1><p class="muted">Accounts need cloud sync. Set FIREBASE in config.js to collect links across devices.</p><a class="btn primary" href="#/">Create an event</a></main>`;
     return;
   }
-  app.innerHTML = `${topbar(be)}<main class="center-msg"><div class="spinner"></div></main>`;
+  app.innerHTML = `${topbar(be)}<main class="center-msg"><div class="spinner" aria-hidden="true"></div><span class="visually-hidden">Loading…</span></main>`;
   await whenAuthReady();
   if (!AUTH.user) {
     app.innerHTML = `${topbar(be)}
@@ -984,7 +1012,7 @@ function gridHTML(kind) {
 
 async function renderEvent(id) {
   const be = await backendReady;
-  app.innerHTML = `${topbar(be)}<main class="center-msg"><div class="spinner"></div></main>`;
+  app.innerHTML = `${topbar(be)}<main class="center-msg"><div class="spinner" aria-hidden="true"></div><span class="visually-hidden">Loading…</span></main>`;
   const ev = await be.getEvent(id);
   if (!ev) {
     app.innerHTML = `${topbar(be)}<main class="center-msg"><h1>Event not found</h1>
@@ -1057,10 +1085,10 @@ function renderEventShell() {
       </div>
     </section>
 
-    <nav class="tabs" role="tablist">
-      <button role="tab" data-tab="mine" class="on">Your times</button>
-      <button role="tab" data-tab="group">Group <span class="pill" id="count-pill">0</span></button>
-      <button role="tab" data-tab="best">Best times</button>
+    <nav class="tabs" role="tablist" aria-label="Event views">
+      <button role="tab" data-tab="mine" class="on" aria-selected="true">Your times</button>
+      <button role="tab" data-tab="group" aria-selected="false">Group <span class="pill" id="count-pill">0</span></button>
+      <button role="tab" data-tab="best" aria-selected="false">Best times</button>
     </nav>
 
     <div class="layout" data-tab="mine">
@@ -1297,9 +1325,9 @@ function renderQF() {
       <div class="qf-ex${E.qf.text ? ' hide' : ''}" id="qf-ex"><span>Try</span>${EXAMPLES.map((x) => `<button type="button" class="chip" data-ex="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <div id="qf-rules"></div>
       <div class="qf-foot">
-        <div class="seg small" id="qf-mode">
-          <button type="button" data-m="add" class="${E.qf.mode === 'add' ? 'on' : ''}">Add to my times</button>
-          <button type="button" data-m="replace" class="${E.qf.mode === 'replace' ? 'on' : ''}">Replace them</button>
+        <div class="seg small" id="qf-mode" role="group" aria-label="How to apply these times">
+          <button type="button" data-m="add" class="${E.qf.mode === 'add' ? 'on' : ''}" aria-pressed="${E.qf.mode === 'add'}">Add to my times</button>
+          <button type="button" data-m="replace" class="${E.qf.mode === 'replace' ? 'on' : ''}" aria-pressed="${E.qf.mode === 'replace'}">Replace them</button>
         </div>
         <span class="qf-count" id="qf-count"></span>
         <button type="button" class="btn primary sm" id="qf-apply">Apply</button>
@@ -1327,7 +1355,11 @@ function renderQF() {
   $('#qf-close').addEventListener('click', () => { E.qf.open = false; renderQF(); });
   $$('#qf-mode button').forEach((b) => b.addEventListener('click', () => {
     E.qf.mode = b.dataset.m;
-    $$('#qf-mode button').forEach((x) => x.classList.toggle('on', x === b));
+    $$('#qf-mode button').forEach((x) => {
+      const on = x === b;
+      x.classList.toggle('on', on);
+      x.setAttribute('aria-pressed', on);
+    });
     updateQFPreview();
   }));
   $('#qf-apply').addEventListener('click', applyQF);
@@ -1689,7 +1721,7 @@ function detailHTML(i, closable) {
   const c = Math.floor(i / E.rows);
   return `${closable ? `<button class="sheet-x icon-btn" aria-label="Close">${I.x}</button>` : ''}
     <p class="eyebrow">${esc(colLong(c))} · ${slotRange(i)}</p>
-    <h3 class="detail-n"><span><b>${yes.length}</b>/${G.n} available</span>${G.n > 1 && yes.length === G.n ? ' <span class="tag-all">Everyone</span>' : ''}</h3>
+    <h3 class="detail-n"${closable ? ' id="detail-title"' : ''}><span><b>${yes.length}</b>/${G.n} available</span>${G.n > 1 && yes.length === G.n ? ' <span class="tag-all">Everyone</span>' : ''}</h3>
     <div class="who"><div><h4>Available</h4>${whoList(yes, 'yes')}</div><div><h4>Unavailable</h4>${whoList(no, 'no')}</div></div>`;
 }
 
@@ -1698,13 +1730,14 @@ function renderDetail() {
   const card = $('#detail-card');
   if (card) card.innerHTML = detailHTML(E.pinned ?? E.hover, false);
   const sheet = $('#sheet');
-  if (!sheet.hidden && sheet.dataset.kind && sheet.dataset.kind !== 'detail') return;
+  if (sheet && sheet.open && sheet.dataset.kind && sheet.dataset.kind !== 'detail') return;
   if (E.pinned != null && mobileMQ.matches) {
     showSheet(detailHTML(E.pinned, true), {
       kind: 'detail',
+      labelledby: 'detail-title',
       onClose: () => { if (E) { E.pinned = null; markPinned(); renderDetail(); } },
     });
-  } else if (sheet.dataset.kind === 'detail') closeSheet();
+  } else if (sheet && sheet.open && sheet.dataset.kind === 'detail') closeSheet();
 }
 
 function renderPeople(G) {
@@ -1924,9 +1957,9 @@ function renderImportPreview(body, be) {
       <label class="field"><span>Event name</span><input id="imp-name" maxlength="120" value="${esc(ev.name)}"></label>
       <div class="field-row">
         <div class="field"><span>Import as</span>
-          <div class="seg" id="imp-mode">
-            <button type="button" data-m="dates" class="${IMP.mode === 'dates' ? 'on' : ''}">Specific dates</button>
-            <button type="button" data-m="weekdays" class="${IMP.mode === 'weekdays' ? 'on' : ''}">Days of the week</button>
+          <div class="seg" id="imp-mode" role="group" aria-label="Import as">
+            <button type="button" data-m="dates" class="${IMP.mode === 'dates' ? 'on' : ''}" aria-pressed="${IMP.mode === 'dates'}">Specific dates</button>
+            <button type="button" data-m="weekdays" class="${IMP.mode === 'weekdays' ? 'on' : ''}" aria-pressed="${IMP.mode === 'weekdays'}">Days of the week</button>
           </div>
         </div>
         <label class="field"><span>Time zone</span><select id="imp-tz">${tzOpts}</select></label>
